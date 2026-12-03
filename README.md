@@ -15,8 +15,8 @@ Worker. A caller supplies exact Base64-carried bytes or one address. The
 result retains numeric codec/hash codes, digest bytes, canonical presentation
 and comparison outcomes. Mismatch is a result; malformed commitments refuse.
 
-Native multiformats 14.0.5 supplies binary varints, base presentations, digest
-framing, CID versions and SHA-2 hashing. The transformation entry admits
+This section implements the bounded multibase, multihash, and CID codecs.
+It uses the shared Bitcoin-alphabet Base58 service and Web Crypto SHA-2. The transformation entry admits
 canonical lowercase, unpadded base32 and complete SHA2-256 or SHA2-512 digests.
 
 CID inspection converts valid v0 to v1 and changes presentation among base16,
@@ -42,8 +42,8 @@ different effects.
 coordinate adapter** for received exact bytes, added at the existing
 multiformats owner rather than implemented anew in each consuming application.
 
-It names the received bytes using `@red-cup-engineering/signcell/ni` and supplies
-the same digest to the native `multiformats` SHA2-256 raw-block CIDv1 codec.
+It names the received bytes using `@red-cup-engineering/semiotic-content-address-system`
+and supplies the same digest to the SHA2-256 raw-block CIDv1 codec.
 The result carries
 `{kind,version,ni,cid,sourceCid?,codec,multihash,byteLength,...}`.
 `cid`, when supplied at ingress, must be an exactly canonical raw-block

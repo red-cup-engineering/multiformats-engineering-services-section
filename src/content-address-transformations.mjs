@@ -1,18 +1,19 @@
 /** Bounded exact-byte names and CID representations; never a retrieval service. */
-import { CID } from "multiformats/cid";
-import { base16 } from "multiformats/bases/base16";
-import { base32 } from "multiformats/bases/base32";
-import { base36 } from "multiformats/bases/base36";
-import { base58btc } from "multiformats/bases/base58";
-import { base64url } from "multiformats/bases/base64";
-import * as Digest from "multiformats/hashes/digest";
-import { sha256, sha512 } from "multiformats/hashes/sha2";
+import { Buffer } from "node:buffer";
 import { decodeJsonByteCarrier } from "@red-cup-engineering/json-engine/decode-json-byte-carrier";
 import { isNiUri, makeNiUri, niUriDigestBytes } from "@red-cup-engineering/semiotic-content-address-system";
+import { bases, decodeCid, decodeMultihash, encodeCidV1, encodeMultihash } from "./address-codecs.mjs";
 
-const BASES = Object.freeze({ base16, base32, base36, base58btc, base64url });
-const decoder = base16.decoder.or(base32.decoder).or(base36.decoder).or(base58btc.decoder).or(base64url.decoder);
+const { base32 } = bases;
+const sha256 = Object.freeze({ name: "sha2-256", code: 0x12, size: 32, algorithm: "SHA-256" });
+const sha512 = Object.freeze({ name: "sha2-512", code: 0x13, size: 64, algorithm: "SHA-512" });
 const HASHERS = Object.freeze({ "sha2-256": sha256, "sha2-512": sha512 });
+
+async function hashBytes(hasher, content) {
+  const digest = await crypto.subtle.digest(hasher.algorithm, content);
+  return encodeMultihash(hasher.code, Buffer.from(digest));
+}
+
 const MULTIHASH_PROFILE = "multihash/base32-lower/sha2";
 const RAW = 0x55;
 function request(body, required, optional = []) {
@@ -35,15 +36,15 @@ function hashNamed(algorithm = "sha2-256") {
   return HASHERS[algorithm];
 }
 function baseNamed(name = "base32") {
-  if (!Object.hasOwn(BASES, name)) throw new TypeError("base must be base16, base32, base36, base58btc or base64url");
-  return BASES[name];
+  if (!Object.hasOwn(bases, name)) throw new TypeError("base must be base16, base32, base36, base58btc or base64url");
+  return bases[name];
 }
 function digestJson(digest) {
   return { code: digest.code, digestLength: digest.size, digestBase64url: Buffer.from(digest.digest).toString("base64url"), bytesBase64url: Buffer.from(digest.bytes).toString("base64url") };
 }
 function hashForDigest(digest) {
   const hasher = Object.values(HASHERS).find(candidate => candidate.code === digest.code);
-  return hasher && digest.size === (hasher === sha256 ? 32 : 64) ? hasher : null;
+  return hasher && digest.size === hasher.size ? hasher : null;
 }
 function readMultihash(address) {
   const source = text(address, "address");
@@ -56,13 +57,13 @@ function readMultihash(address) {
   if (base32.encode(bytes) !== source) throw new TypeError("multihash address must use canonical lowercase base32");
   let digest;
   try {
-    digest = Digest.decode(bytes);
+    digest = decodeMultihash(bytes);
   } catch (cause) {
     throw new TypeError("address does not contain one complete multihash", { cause });
   }
   const hasher = hashForDigest(digest);
   if (!hasher) throw new TypeError("multihash requires a complete SHA2-256 or SHA2-512 digest");
-  if (!Buffer.from(bytes).equals(Digest.create(digest.code, digest.digest).bytes)) {
+  if (!Buffer.from(bytes).equals(encodeMultihash(digest.code, digest.digest).bytes)) {
     throw new TypeError("multihash uses a noncanonical binary encoding");
   }
   return { source, digest, hasher };
@@ -78,35 +79,26 @@ function describeMultihash(address, digest, hasher) {
   });
 }
 function cid(body) {
-  const source = text(body.cid, "cid");
-  return native(() => {
-    // Decode the original bytes ourselves through the native codec, so the
-    // native CID parser's cached input string cannot hide noncanonical text.
-    const bytes = source.startsWith("Qm") ? base58btc.decode("z" + source) : decoder.decode(source);
-    if (bytes.length > 511) throw new RangeError("CID binary representation exceeds 511 bytes");
-    const value = CID.decode(bytes);
-    if (!Number.isSafeInteger(value.code) || !Number.isSafeInteger(value.multihash.code)) throw new TypeError("CID codes exceed the exact JSON integer carrier");
-    const canonicalDigest = Digest.create(value.multihash.code, value.multihash.digest);
-    const canonical = CID.create(value.version, value.code, canonicalDigest);
-    if (!Buffer.from(canonical.bytes).equals(Buffer.from(bytes))) throw new TypeError("CID has noncanonical binary encoding");
-    if (value.version === 0) {
-      if (canonicalDigest.code !== 0x12 || canonicalDigest.size !== 32 || canonical.toString() !== source) throw new TypeError("CIDv0 requires unprefixed base58btc, dag-pb and a 32-byte SHA2-256 digest");
-    } else {
-      const base = Object.values(BASES).find(b => b.prefix === source[0]);
-      if (!base || base.encode(bytes) !== source) throw new TypeError("CID text is not canonical in a supported base");
-    }
-    return canonical;
-  });
+  return native(() => decodeCid(text(body.cid, "cid")));
 }
+
 function describeCid(value, base) {
-  const target = value.toV1();
-  return { sourceVersion: value.version, version: 1, codec: value.code, base: base.name, cid: target.toString(base), bytesBase64url: Buffer.from(target.bytes).toString("base64url"), multihash: digestJson(value.multihash) };
+  const bytes = encodeCidV1(value.code, value.multihash);
+  return {
+    sourceVersion: value.version,
+    version: 1,
+    codec: value.code,
+    base: base.name,
+    cid: base.encode(bytes),
+    bytesBase64url: bytes.toString("base64url"),
+    multihash: digestJson(value.multihash),
+  };
 }
 
 export async function nameMultihash(body) {
   request(body, ["carrier"], ["algorithm"]);
   const hasher = hashNamed(body.algorithm);
-  const digest = await hasher.digest(content(body));
+  const digest = await hashBytes(hasher, content(body));
   return describeMultihash(base32.encode(digest.bytes), digest, hasher);
 }
 export function inspectMultihash(body) {
@@ -117,11 +109,11 @@ export function inspectMultihash(body) {
 export async function compareMultihash(body) {
   request(body, ["carrier", "address"]);
   const claim = readMultihash(body.address);
-  const expected = await claim.hasher.digest(content(body));
+  const expected = await hashBytes(claim.hasher, content(body));
   return Object.freeze({
     kind: "multihash-verification",
     profile: MULTIHASH_PROFILE,
-    matches: Digest.equals(claim.digest, expected),
+    matches: claim.digest.bytes.equals(expected.bytes),
     claimedAddress: claim.source,
     expectedAddress: base32.encode(expected.bytes),
     algorithm: claim.hasher.name,
@@ -137,7 +129,7 @@ export function inspectCid(body) {
 export async function nameRawBlock(body) {
   request(body, ["carrier"], ["algorithm", "base"]);
   const hasher = hashNamed(body.algorithm), base = baseNamed(body.base), bytes = content(body);
-  const digest = await hasher.digest(bytes), value = CID.createV1(RAW, digest);
+  const digest = await hashBytes(hasher, bytes), value = { version: 1, code: RAW, multihash: digest };
   return { ...describeCid(value, base), byteLength: bytes.length };
 }
 /** Mismatch is a result; unknown/non-raw commitments are refused before payment. */
@@ -147,8 +139,16 @@ export async function compareRawBlock(body) {
   if (claim.code !== RAW) throw new TypeError("raw-block verification requires the raw multicodec (85), not a UnixFS/DAG file CID");
   const hasher = hashForDigest(claim.multihash);
   if (!hasher) throw new TypeError("raw-block verification requires a complete SHA2-256 or SHA2-512 digest");
-  const bytes = content(body), digest = await hasher.digest(bytes), expected = CID.createV1(RAW, digest);
-  return { matches: Digest.equals(claim.multihash, digest), claimedCid: claim.toV1().toString(), expectedCid: expected.toString(), codec: RAW, algorithm: hasher.name, byteLength: bytes.length };
+  const bytes = content(body);
+  const digest = await hashBytes(hasher, bytes);
+  return {
+    matches: claim.multihash.bytes.equals(digest.bytes),
+    claimedCid: base32.encode(encodeCidV1(RAW, claim.multihash)),
+    expectedCid: base32.encode(encodeCidV1(RAW, digest)),
+    codec: RAW,
+    algorithm: hasher.name,
+    byteLength: bytes.length,
+  };
 }
 
 /**
@@ -171,16 +171,16 @@ export async function mapRawBlockNi(body) {
     if (body.expectedNi !== ni)
       throw new TypeError("received raw bytes differ from the expected NI");
   }
-  const digest = Digest.create(sha256.code, niUriDigestBytes(ni));
+  const digest = encodeMultihash(sha256.code, Buffer.from(niUriDigestBytes(ni)));
   if (body.cid !== undefined) {
     const incoming = cid({ cid: body.cid });
     if (incoming.code !== RAW || incoming.multihash.code !== sha256.code ||
         incoming.multihash.size !== 32)
       throw new TypeError("NI bridge accepts only SHA2-256 raw-block CIDs");
-    if (!Digest.equals(incoming.multihash, digest))
+    if (!incoming.multihash.bytes.equals(digest.bytes))
       throw new TypeError("received raw bytes differ from the supplied CID");
   }
-  const mapped = CID.createV1(RAW, digest);
+  const mapped = { version: 1, code: RAW, multihash: digest };
   return {
     kind: "semiotic-content.raw-block-coordinate-pair", version: 1,
     ni, ...describeCid(mapped, baseNamed(body.base)), byteLength: bytes.length,

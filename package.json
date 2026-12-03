@@ -1,6 +1,6 @@
 {
   "name": "@red-cup-engineering/multiformats-engineering-services-section",
-  "version": "0.1.6-dev.0",
+  "version": "0.1.6-dev.1",
   "type": "module",
   "description": "Groups self-describing computer content addresses built from multibase, multicodec, and multihash carriers.",
   "repository": {
@@ -11,10 +11,9 @@
     "./content-address-transformations": "./src/content-address-transformations.mjs"
   },
   "dependencies": {
-    "multiformats": "14.0.5",
-    "@red-cup-engineering/json-engine": "^0.5.0",
-    "@red-cup-engineering/signcell": "^0.17.7",
-    "@red-cup-engineering/semiotic-content-address-system": "0.1.7-dev.1"
+    "@red-cup-engineering/base58-encoding-service": "0.1.0",
+    "@red-cup-engineering/json-engine": "^0.5.0 || 0.5.5-dev.0",
+    "@red-cup-engineering/semiotic-content-address-system": "0.1.7-dev.1 || 0.1.9"
   },
   "private": false,
   "files": [
@@ -27,5 +26,11 @@
   "funding": {
     "type": "individual",
     "url": "https://github.com/561-group/.github/blob/main/TIPS.md"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24.2.0"
   }
 }
